@@ -1,121 +1,121 @@
- "use client";
+"use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Bell, Search, Menu, Ticket, Trophy, Headphones, ArrowUpRight, ShieldCheck, Zap, X, UserRound, ChevronRight } from "lucide-react";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 
 type Raffle = {
   id: string; title: string; description: string; prize: string; price: number;
   currency: string; sold: number; capacity: number | null; target: number | null;
   status: string; draw_at: string | null; image_url: string | null;
+  number_start: number; number_end: number | null; number_digits: number; number_prefix: string;
 };
-
-const samples: Raffle[] = [
-  { id: "sample-1", title: "Moto deportiva 0 km", description: "Una experiencia sobre dos ruedas.", prize: "Moto deportiva", price: 2, currency: "USD", sold: 684, capacity: 1000, target: 1000, status: "active", draw_at: null, image_url: null },
-  { id: "sample-2", title: "Premio sorpresa Grau", description: "Una nueva oportunidad para participar.", prize: "Premio sorpresa", price: 1, currency: "USD", sold: 238, capacity: 500, target: 500, status: "active", draw_at: null, image_url: null },
-  { id: "sample-3", title: "Gran sorteo especial", description: "Detalles del premio próximamente.", prize: "Gran premio", price: 3, currency: "USD", sold: 72, capacity: null, target: 250, status: "active", draw_at: null, image_url: null }
-];
-
-function progress(r: Raffle) {
-  const denominator = r.capacity ?? r.target;
-  return denominator ? Math.min(100, Math.round((r.sold / denominator) * 100)) : 0;
-}
+type PaymentMethod = { id: string; country_name: string; name: string; currency: string; instructions: string; account_holder: string | null; account_details: Record<string,string> };
 
 export default function Home() {
-  const [raffles, setRaffles] = useState<Raffle[]>(samples);
+  const supabase = useMemo(() => createClient(), []);
+  const [raffles, setRaffles] = useState<Raffle[]>([]);
+  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [connected, setConnected] = useState(false);
+  const [user, setUser] = useState<any>(null);
+  const [selected, setSelected] = useState<Raffle | null>(null);
+  const [available, setAvailable] = useState<number[]>([]);
+  const [chosen, setChosen] = useState<number[]>([]);
+  const [methods, setMethods] = useState<PaymentMethod[]>([]);
+  const [methodId, setMethodId] = useState("");
+  const [orderId, setOrderId] = useState("");
+  const [proof, setProof] = useState<File | null>(null);
+  const [reference, setReference] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
 
-  useEffect(() => {
-    const supabase = createClient();
+  async function load() {
+    if (!supabase) { setLoading(false); setMessage("Faltan las variables públicas de Supabase en Vercel."); return; }
+    const [{data}, {data: auth}] = await Promise.all([
+      supabase.from("raffles").select("*").eq("status","active").order("created_at",{ascending:false}),
+      supabase.auth.getUser()
+    ]);
+    setRaffles((data || []) as Raffle[]);
+    setUser(auth.user);
+    setLoading(false);
+  }
+  useEffect(() => { void load(); }, [supabase]);
+
+  async function openRaffle(r: Raffle) {
     if (!supabase) return;
-    let channel: ReturnType<typeof supabase.channel> | undefined;
-    (async () => {
-      const { data, error } = await supabase.from("raffles")
-        .select("id,title,description,prize,price,currency,sold,capacity,target,status,draw_at,image_url")
-        .eq("status", "active").order("created_at", { ascending: false });
-      if (!error && data) { setRaffles(data as Raffle[]); setConnected(true); }
-      channel = supabase.channel("raffles-live")
-        .on("postgres_changes", { event: "*", schema: "public", table: "raffles" }, async () => {
-          const { data: fresh } = await supabase.from("raffles")
-            .select("id,title,description,prize,price,currency,sold,capacity,target,status,draw_at,image_url")
-            .eq("status", "active").order("created_at", { ascending: false });
-          if (fresh) setRaffles(fresh as Raffle[]);
-        }).subscribe();
-    })();
-    return () => { if (channel) void supabase.removeChannel(channel); };
-  }, []);
-
-  const filtered = useMemo(() => raffles.filter(r =>
-    `${r.title} ${r.description} ${r.prize}`.toLowerCase().includes(query.toLowerCase())
-  ), [raffles, query]);
-
-  return (
-    <main className="min-h-screen bg-ink text-white">
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-ink/90 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 md:px-8">
-          <a href="#" className="flex items-center gap-2">
-            <div className="brand-mark">RG</div>
-            <div><div className="text-lg font-black tracking-tight">RIFAS<span className="text-orange">GRAU</span></div><div className="text-[9px] tracking-[.24em] text-slate-400">RIFAS CON ACTITUD</div></div>
-          </a>
-          <nav className="hidden items-center gap-7 text-sm text-slate-300 md:flex">
-            <a className="hover:text-orange" href="#rifas">Rifas</a><a className="hover:text-orange" href="#como">Cómo funciona</a><a className="hover:text-orange" href="#resultados">Resultados</a>
-          </nav>
-          <div className="flex items-center gap-2">
-            <button aria-label="Notificaciones" onClick={() => setNotice("Todavía no tienes notificaciones.")} className="icon-button"><Bell size={18}/></button>
-            <button onClick={() => setNotice("Conecta Supabase Auth para habilitar el acceso de usuarios.")} className="hidden rounded-xl border border-white/15 px-4 py-2 text-sm font-semibold hover:border-orange md:block">Iniciar sesión</button>
-            <button aria-label="Abrir menú" className="icon-button md:hidden" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={19}/> : <Menu size={19}/>}</button>
-          </div>
-        </div>
-        {menuOpen && <div className="border-t border-white/10 px-5 py-4 md:hidden"><div className="flex flex-col gap-4 text-sm text-slate-300"><a href="#rifas" onClick={() => setMenuOpen(false)}>Rifas</a><a href="#como" onClick={() => setMenuOpen(false)}>Cómo funciona</a><a href="#resultados" onClick={() => setMenuOpen(false)}>Resultados</a></div></div>}
-      </header>
-
-      {notice && <div className="fixed left-1/2 top-20 z-50 flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center justify-between rounded-xl border border-orange/30 bg-navy p-4 text-sm shadow-2xl"><span>{notice}</span><button onClick={() => setNotice("")}><X size={17}/></button></div>}
-
-      <section className="hero-grid relative overflow-hidden">
-        <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 py-16 md:grid-cols-[1.05fr_.95fr] md:px-8 md:py-24">
-          <div className="relative z-10">
-            <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-orange/30 bg-orange/10 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-orange"><Zap size={13}/> La emoción comienza aquí</div>
-            <h1 className="max-w-2xl text-5xl font-black leading-[1.02] tracking-tight sm:text-6xl md:text-7xl">No es la moto.<br/><span className="orange-text">Eres tú.</span></h1>
-            <p className="mt-6 max-w-lg text-base leading-7 text-slate-300 md:text-lg">Participa, elige tus números y vive la emoción de cada sorteo con RifasGrau.</p>
-            <a href="#rifas" className="mt-8 inline-flex items-center gap-2 rounded-xl bg-orange px-6 py-3.5 font-extrabold text-ink shadow-lg shadow-orange/20 transition hover:-translate-y-0.5 hover:bg-orange-300">Explorar rifas <ArrowUpRight size={18}/></a>
-            <div className="mt-9 flex flex-wrap gap-x-6 gap-y-3 text-xs text-slate-400"><span className="flex items-center gap-2"><ShieldCheck size={15} className="text-emerald-400"/> Transparencia</span><span className="flex items-center gap-2"><Ticket size={15} className="text-orange"/> Tickets digitales</span></div>
-          </div>
-          <div className="hero-art relative mx-auto flex aspect-[1.1] w-full max-w-xl items-center justify-center">
-            <div className="hero-ring"></div><div className="hero-glow"></div>
-            <div className="relative z-10 text-center"><div className="text-7xl drop-shadow-2xl md:text-9xl">🏍️</div><div className="mt-4 text-xs font-black tracking-[.45em] text-gold">TU PRÓXIMA HISTORIA</div><div className="mt-2 text-2xl font-black">EMPIEZA AQUÍ</div></div>
-            <div className="absolute bottom-8 right-0 rounded-2xl border border-white/10 bg-navy/90 p-4 shadow-2xl"><div className="text-[10px] uppercase tracking-widest text-slate-400">Experiencia</div><div className="mt-1 text-lg font-black text-orange">RifasGrau</div></div>
-          </div>
-        </div>
-      </section>
-
-      <section id="rifas" className="mx-auto max-w-7xl px-4 py-14 md:px-8">
-        <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
-          <div><div className="text-xs font-bold uppercase tracking-[.25em] text-orange">Encuentra tu oportunidad</div><h2 className="mt-2 text-3xl font-black md:text-4xl">Rifas disponibles</h2><p className="mt-2 text-sm text-slate-400">Explora las rifas activas y descubre tu próxima oportunidad.</p></div>
-          <label className="flex w-full items-center gap-3 rounded-xl border border-white/10 bg-white/[.04] px-4 py-3 sm:max-w-xs"><Search size={18} className="text-slate-400"/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar una rifa..." className="w-full bg-transparent text-sm outline-none placeholder:text-slate-500"/></label>
-        </div>
-        {!connected && <div className="mt-6 rounded-xl border border-gold/20 bg-gold/5 px-4 py-3 text-xs leading-5 text-gold">Vista de inicio de ejemplo. Configura Supabase para cargar rifas reales; estos datos no representan ventas ni sorteos reales.</div>}
-        <div className="mt-7 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((r, i) => <article key={r.id} className="raffle-card overflow-hidden rounded-2xl border border-white/10 bg-navy">
-            <div className={`raffle-visual visual-${i % 3}`}><div className="absolute left-4 top-4 rounded-full border border-orange/30 bg-ink/70 px-3 py-1 text-[10px] font-black tracking-widest text-orange">● ACTIVA</div><div className="text-7xl">{i % 3 === 0 ? "🏍️" : i % 3 === 1 ? "🎁" : "🏆"}</div><div className="absolute bottom-4 right-4 rounded-lg bg-ink/70 px-3 py-1 text-xs font-bold">{r.prize}</div></div>
-            <div className="p-5"><h3 className="text-xl font-extrabold">{r.title}</h3><p className="mt-2 min-h-10 text-sm leading-5 text-slate-400">{r.description}</p>
-              <div className="mt-5 flex items-end justify-between"><div><div className="text-[10px] uppercase tracking-widest text-slate-500">Desde</div><div className="mt-1 text-2xl font-black text-orange">{r.currency} {Number(r.price).toFixed(2)}</div></div><div className="text-right"><div className="text-[10px] uppercase tracking-widest text-slate-500">Vendidos</div><div className="mt-1 text-sm font-bold">{r.sold.toLocaleString("es-ES")} {r.capacity ? `/ ${r.capacity.toLocaleString("es-ES")}` : "boletos"}</div></div></div>
-              <div className="mt-4 h-2 overflow-hidden rounded-full bg-white/10"><div className="progress-fill h-full rounded-full" style={{ width: `${progress(r)}%` }}/></div><div className="mt-2 flex justify-between text-xs text-slate-500"><span>{r.capacity || r.target ? `${progress(r)}% de progreso` : "Sin meta configurada"}</span><span>{r.capacity ? `${(r.capacity-r.sold).toLocaleString("es-ES")} disponibles` : "Cupo abierto"}</span></div>
-              <button onClick={() => setNotice("La selección y reserva de números se habilitará al conectar el módulo de compras y Supabase.")} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-orange py-3 font-extrabold text-ink transition hover:bg-orange-300">PARTICIPAR <ChevronRight size={17}/></button>
-            </div>
-          </article>)}
-        </div>
-        {filtered.length === 0 && <div className="py-16 text-center text-slate-400">No encontramos rifas con esa búsqueda.</div>}
-      </section>
-
-      <section id="como" className="border-y border-white/5 bg-[#0B1322] py-14"><div className="mx-auto max-w-7xl px-4 md:px-8"><div className="text-center"><div className="text-xs font-bold uppercase tracking-[.25em] text-orange">Simple y claro</div><h2 className="mt-2 text-3xl font-black">¿Cómo funciona?</h2></div><div className="mt-9 grid gap-4 md:grid-cols-3">{[{n:"01",t:"Elige tu rifa",d:"Explora los premios y revisa las condiciones de cada sorteo.",ic:<Search/>},{n:"02",t:"Selecciona tus números",d:"Escoge tus números disponibles y revisa el resumen.",ic:<Ticket/>},{n:"03",t:"Consulta tu ticket",d:"Sigue el estado de tu participación desde tu cuenta.",ic:<Trophy/>}].map(x=><div key={x.n} className="rounded-2xl border border-white/10 bg-white/[.03] p-6"><div className="flex items-center justify-between text-orange"><span className="text-xs font-black tracking-widest">{x.n}</span>{x.ic}</div><h3 className="mt-5 text-lg font-extrabold">{x.t}</h3><p className="mt-2 text-sm leading-6 text-slate-400">{x.d}</p></div>)}</div></div></section>
-
-      <section id="resultados" className="mx-auto max-w-7xl px-4 py-14 md:px-8"><div className="flex flex-col items-start justify-between gap-4 rounded-3xl border border-orange/20 bg-gradient-to-r from-orange/10 via-navy to-navy p-7 md:flex-row md:items-center md:p-10"><div><div className="text-xs font-bold uppercase tracking-[.25em] text-orange">RifasGrau</div><h2 className="mt-2 text-2xl font-black md:text-3xl">La transparencia es parte del premio.</h2><p className="mt-2 max-w-xl text-sm leading-6 text-slate-400">Los resultados oficiales se publicarán aquí una vez que sean verificados y autorizados por la administración.</p></div><button onClick={() => setNotice("Aún no hay resultados oficiales publicados.")} className="shrink-0 rounded-xl border border-white/15 px-5 py-3 text-sm font-bold hover:border-orange">Ver resultados <ArrowUpRight className="ml-2 inline" size={16}/></button></div></section>
-
-      <footer className="border-t border-white/10 bg-[#070B13]"><div className="mx-auto flex max-w-7xl flex-col gap-5 px-4 py-8 text-xs text-slate-500 md:flex-row md:items-center md:justify-between md:px-8"><div><div className="font-black tracking-wider text-white">RIFAS<span className="text-orange">GRAU</span></div><div className="mt-1">RifasGrau no es la moto, eres tú.</div></div><div className="flex flex-wrap gap-5"><a href="#legal">Términos</a><a href="#legal">Privacidad</a><a href="#legal">Soporte</a></div><div>© {new Date().getFullYear()} RifasGrau. Todos los derechos reservados.</div></div><div id="legal" className="mx-auto max-w-7xl px-4 pb-6 text-[10px] leading-5 text-slate-600 md:px-8">La participación con dinero real debe permanecer deshabilitada hasta verificar las licencias, autorizaciones, restricciones geográficas, edad mínima y proveedores de pago aplicables en cada jurisdicción.</div></footer>
-      <button aria-label="Soporte" onClick={() => setNotice("Centro de soporte: configura el WhatsApp oficial desde el panel de administración.")} className="fixed bottom-5 right-5 z-20 flex h-14 w-14 items-center justify-center rounded-full bg-orange text-ink shadow-xl shadow-orange/20 transition hover:scale-105"><Headphones size={23}/></button>
-    </main>
-  );
+    setSelected(r); setChosen([]); setOrderId(""); setProof(null); setMessage("Cargando números disponibles…");
+    const {data, error} = await supabase.rpc("get_available_numbers", {p_raffle_id:r.id, p_limit:250});
+    if (error) { setMessage("No se pudieron cargar los números. Ejecuta la migración SQL de la actualización."); return; }
+    setAvailable((data || []).map((x:any) => Number(typeof x === "object" ? x.number_value ?? x : x)));
+    const {data: pm} = await supabase.from("payment_methods").select("*").eq("is_active",true).eq("currency",r.currency);
+    setMethods((pm || []) as PaymentMethod[]);
+    setMethodId(pm?.[0]?.id || "");
+    setMessage("");
+  }
+  async function reserve() {
+    if (!supabase || !selected || !user) { location.href="/login"; return; }
+    if (!chosen.length) { setMessage("Selecciona al menos un número."); return; }
+    setBusy(true); setMessage("");
+    const {data,error} = await supabase.rpc("reserve_raffle_numbers",{p_raffle_id:selected.id,p_numbers:chosen});
+    setBusy(false);
+    if (error) { setMessage(error.message); return; }
+    setOrderId(String(data)); setMessage("Números reservados temporalmente. Realiza el pago siguiendo las instrucciones y sube el comprobante.");
+  }
+  async function sendProof() {
+    if (!supabase || !selected || !user || !orderId || !proof || !methodId) {
+      setMessage("Selecciona un método de pago y una foto del comprobante."); return;
+    }
+    if (!["image/jpeg","image/png","image/webp"].includes(proof.type) || proof.size > 5*1024*1024) {
+      setMessage("Usa una imagen JPG, PNG o WEBP de máximo 5 MB."); return;
+    }
+    setBusy(true);
+    const path = `${user.id}/${orderId}/${Date.now()}-${proof.name.replace(/[^a-zA-Z0-9._-]/g,"_")}`;
+    const {error: uploadError} = await supabase.storage.from("payment-proofs").upload(path,proof,{contentType:proof.type,upsert:false});
+    if (uploadError) { setBusy(false); setMessage(uploadError.message); return; }
+    const {error} = await supabase.rpc("submit_payment_proof",{p_order_id:orderId,p_proof_path:path,p_payment_method_id:methodId,p_reference:reference});
+    setBusy(false);
+    if (error) { setMessage(error.message); return; }
+    setMessage("Comprobante enviado. Tu participación queda pendiente de revisión administrativa. No envíes otro pago.");
+  }
+  const filtered = raffles.filter(r => `${r.title} ${r.description} ${r.prize}`.toLowerCase().includes(query.toLowerCase()));
+  const percent = (r:Raffle) => { const cap=r.capacity ?? r.target; return cap ? Math.min(100,Math.round(Number(r.sold||0)/cap*100)) : 0; };
+  return <main className="min-h-screen bg-[#080D18] text-white">
+    <header className="sticky top-0 z-20 border-b border-white/10 bg-[#080D18]/95 backdrop-blur">
+      <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4">
+        <Link href="/" className="text-xl font-black tracking-tight">RIFAS<span className="text-orange-400">GRAU</span></Link>
+        <nav className="flex items-center gap-3 text-sm"><Link href="/account" className="text-slate-300">Mis tickets</Link>{user ? <button onClick={async()=>{await supabase?.auth.signOut();setUser(null)}} className="rounded-lg border border-white/20 px-3 py-2">Salir</button> : <Link href="/login" className="rounded-lg bg-orange-400 px-3 py-2 font-bold text-slate-950">Entrar</Link>}</nav>
+      </div>
+    </header>
+    <section className="mx-auto max-w-7xl px-4 py-14">
+      <p className="text-sm font-bold uppercase tracking-[.25em] text-orange-300">Rifas con actitud</p>
+      <h1 className="mt-3 max-w-3xl text-4xl font-black leading-tight sm:text-6xl">Tu próxima historia <span className="text-orange-400">empieza aquí.</span></h1>
+      <p className="mt-4 max-w-2xl text-slate-300">Explora las rifas publicadas, revisa sus condiciones y selecciona tus números.</p>
+      <div className="mt-8 max-w-sm"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Buscar una rifa…" className="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-3 outline-none focus:border-orange-400"/></div>
+    </section>
+    <section className="mx-auto max-w-7xl px-4 pb-20">
+      <div className="mb-6 flex items-end justify-between"><h2 className="text-2xl font-black">Rifas disponibles</h2><button onClick={()=>void load()} className="text-sm text-orange-300">Actualizar</button></div>
+      {loading && <p className="text-slate-400">Cargando rifas…</p>}
+      {!loading && !raffles.length && <div className="rounded-2xl border border-white/10 bg-white/5 p-6 text-slate-300">Todavía no hay rifas activas publicadas. El administrador debe crear y activar una rifa.</div>}
+      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{filtered.map((r,i)=><article key={r.id} className="overflow-hidden rounded-2xl border border-white/10 bg-[#101b30]">
+        <div className="grid min-h-44 place-items-center bg-gradient-to-br from-[#263b56] to-[#101b30] text-7xl">{r.image_url ? <img src={r.image_url} alt={r.prize} className="h-48 w-full object-cover"/> : ["🏍️","🎁","🏆"][i%3]}</div>
+        <div className="p-5"><p className="text-xs font-bold uppercase tracking-widest text-emerald-300">● Activa</p><h3 className="mt-2 text-xl font-black">{r.title}</h3><p className="mt-2 min-h-10 text-sm text-slate-400">{r.description}</p>
+          <div className="mt-5 flex justify-between"><div><p className="text-xs text-slate-500">Premio</p><p className="font-bold">{r.prize}</p></div><div className="text-right"><p className="text-xs text-slate-500">Por número</p><p className="text-xl font-black text-orange-300">{r.currency} {Number(r.price).toFixed(2)}</p></div></div>
+          <div className="mt-4 h-2 overflow-hidden rounded-full bg-white/10"><div className="h-full bg-orange-400" style={{width:`${percent(r)}%`}}/></div><p className="mt-2 text-xs text-slate-400">{percent(r)}% vendido · {Number(r.sold||0)} confirmados</p>
+          <button onClick={()=>void openRaffle(r)} className="mt-5 w-full rounded-xl bg-orange-400 py-3 font-black text-slate-950">Elegir números</button>
+        </div></article>)}</div>
+    </section>
+    {selected && <div className="fixed inset-0 z-40 overflow-y-auto bg-black/80 p-3 sm:p-8"><div className="mx-auto my-5 max-w-2xl rounded-2xl border border-white/10 bg-[#101b30] p-5 sm:p-7">
+      <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-widest text-orange-300">Participar</p><h2 className="mt-1 text-2xl font-black">{selected.title}</h2><p className="mt-1 text-sm text-slate-400">{selected.currency} {Number(selected.price).toFixed(2)} por número</p></div><button onClick={()=>setSelected(null)} className="rounded-lg border border-white/20 px-3 py-2">Cerrar</button></div>
+      {!orderId && <><p className="mt-5 text-sm text-slate-300">Selecciona los números disponibles (máximo 20 por reserva).</p><div className="mt-4 grid grid-cols-5 gap-2 sm:grid-cols-8">{available.map(n=><button key={n} onClick={()=>setChosen(old=>old.includes(n)?old.filter(x=>x!==n):old.length>=20?old:[...old,n])} className={`rounded-lg border py-2 text-sm font-bold ${chosen.includes(n)?"border-orange-300 bg-orange-400 text-slate-950":"border-white/10 bg-white/5"}`}>{String(n).padStart(selected.number_digits||1,"0")}</button>)}</div><p className="mt-4 text-sm">Elegidos: <b>{chosen.length}</b> · Total: <b>{selected.currency} {(chosen.length*Number(selected.price)).toFixed(2)}</b></p><button disabled={busy} onClick={()=>void reserve()} className="mt-4 w-full rounded-xl bg-orange-400 py-3 font-black text-slate-950 disabled:opacity-50">{busy?"Procesando…":user?"Reservar números":"Inicia sesión para reservar"}</button></>}
+      {orderId && <div className="mt-5"><p className="rounded-xl border border-amber-300/20 bg-amber-300/10 p-3 text-sm text-amber-100">Reserva creada. La reserva expira según el tiempo configurado. El pago todavía no está confirmado.</p>
+        <label className="mt-4 block text-sm font-bold">Método de pago<select value={methodId} onChange={e=>setMethodId(e.target.value)} className="mt-2 w-full rounded-lg border border-white/15 bg-[#080D18] p-3">{methods.map(m=><option key={m.id} value={m.id}>{m.country_name} · {m.name}</option>)}</select></label>
+        {methods.find(m=>m.id===methodId) && <div className="mt-3 rounded-xl bg-white/5 p-4 text-sm text-slate-300"><b>{methods.find(m=>m.id===methodId)?.account_holder}</b><p className="mt-1">{methods.find(m=>m.id===methodId)?.instructions}</p><pre className="mt-2 whitespace-pre-wrap text-xs">{JSON.stringify(methods.find(m=>m.id===methodId)?.account_details,null,2)}</pre></div>}
+        <label className="mt-4 block text-sm font-bold">Referencia de pago (opcional)<input value={reference} onChange={e=>setReference(e.target.value)} className="mt-2 w-full rounded-lg border border-white/15 bg-[#080D18] p-3"/></label>
+        <label className="mt-4 block text-sm font-bold">Foto del comprobante<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>setProof(e.target.files?.[0]||null)} className="mt-2 block w-full text-sm text-slate-300"/></label>
+        <button disabled={busy} onClick={()=>void sendProof()} className="mt-4 w-full rounded-xl bg-orange-400 py-3 font-black text-slate-950 disabled:opacity-50">{busy?"Enviando…":"Enviar comprobante"}</button>
+      </div>}
+      {message && <p className="mt-4 rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-slate-200">{message}</p>}
+    </div></div>}
+    <footer className="border-t border-white/10 px-4 py-8 text-center text-xs text-slate-500">© {new Date().getFullYear()} RifasGrau. Participación sujeta a términos, edad mínima y leyes aplicables.</footer>
+  </main>;
 }
